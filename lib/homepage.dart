@@ -133,7 +133,7 @@ class _HomepageState extends State<Homepage> with SingleTickerProviderStateMixin
     });
   }
 
-  Widget buildPDFList(List<File> files, {bool searchable = false}) {
+  Widget buildPDFList(List<File> files, {bool searchable = false, bool isHistory = false}) {
     if (isLoading) {
       return const Center(child: CircularProgressIndicator());
     } else if (files.isEmpty) {
@@ -161,32 +161,43 @@ class _HomepageState extends State<Homepage> with SingleTickerProviderStateMixin
               itemBuilder: (context, index) {
                 File file = files[index];
                 bool isFavorite = favoriteFiles.contains(file);
+                bool fileExists = file.existsSync();
 
                 return ListTile(
                   leading: const Icon(Icons.picture_as_pdf, color: Colors.red),
-                  title: Text(file.path.split('/').last),
+                  title: Text(
+                    fileExists ? file.path.split('/').last : "${file.path.split('/').last} (Deleted)",
+                  ),
                   subtitle: Text(
                     file.parent.path,
                     style: const TextStyle(fontSize: 12),
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: IconButton(
+                  trailing: isHistory
+                      ? null
+                      : IconButton(
                     icon: Icon(
-                      isFavorite ? Icons.heart_broken : Icons.heart_broken,
+                      isFavorite ? Icons.favorite : Icons.favorite_border,
                       color: isFavorite ? Colors.red : null,
                     ),
                     onPressed: () => toggleFavorite(file),
                   ),
                   onTap: () {
-                    addToHistory(file); // Add to history when opened
-
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => PDFViewerPage(file: file),
-                      ),
-                    );
+                    if (fileExists) {
+                      addToHistory(file); // Add to history when opened
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => PDFViewerPage(file: file),
+                        ),
+                      );
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text("File has been deleted.")),
+                      );
+                    }
                   },
+                  onLongPress: isHistory ? null : () => deletePDF(file),
                 );
               },
             ),
@@ -218,7 +229,7 @@ class _HomepageState extends State<Homepage> with SingleTickerProviderStateMixin
         children: [
           buildPDFList(filteredPdfFiles, searchable: true), // All PDFs
           buildPDFList(favoriteFiles), // Favorites
-          buildPDFList(historyFiles), // History
+          buildPDFList(historyFiles, isHistory: true), // History
         ],
       ),
       floatingActionButton: FloatingActionButton(
@@ -253,5 +264,49 @@ class _HomepageState extends State<Homepage> with SingleTickerProviderStateMixin
         child: const Icon(Icons.camera_alt),
       ),
     );
+  }
+
+  void deletePDF(File file) async {
+    // Show confirmation dialog
+    bool? confirm = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text("Delete PDF?"),
+        content: Text("Are you sure you want to delete '${file.path.split('/').last}'?"),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false), // Cancel
+            child: const Text("Cancel"),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true), // Confirm delete
+            child: const Text("Delete", style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != null && confirm) {
+      try {
+        if (await file.exists()) {
+          await file.delete(); // Delete file from storage
+          setState(() {
+            pdfFiles.remove(file);
+            filteredPdfFiles.remove(file);
+            favoriteFiles.remove(file);
+            // Keep in history
+          });
+
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("PDF deleted successfully")),
+          );
+        }
+      } catch (e) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Failed to delete PDF: $e")),
+        );
+      }
+    }
   }
 }
